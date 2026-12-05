@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path"
@@ -93,7 +94,7 @@ func (st *storeCmd) Execute(_ context.Context, f *flag.FlagSet, _ ...interface{}
 				log.Println("error creating temporary directory", err)
 				return subcommands.ExitFailure
 			}
-			// todo - clean up old temporary directory
+			defer os.RemoveAll(tmpdir)
 
 			zipPath := path.Join(tmpdir, shortName+".zip")
 
@@ -103,20 +104,15 @@ func (st *storeCmd) Execute(_ context.Context, f *flag.FlagSet, _ ...interface{}
 				return subcommands.ExitFailure
 			}
 
-			// todo - move to POST-success
-			err = os.RemoveAll(fullPath)
-			if err != nil {
-				log.Println(err)
-				continue
-			}
-
 			deprFiles[fullPath] = storeDetails{origPath: fullPath, modPath: zipPath, archived: true}
 		} else {
 			deprFiles[fullPath] = storeDetails{origPath: fullPath, modPath: fullPath}
 		}
 	}
 
-	store(deprFiles, st.set, msg)
+	if !store(deprFiles, st.set, msg) {
+		return subcommands.ExitFailure
+	}
 
 	return subcommands.ExitSuccess
 }
@@ -134,9 +130,11 @@ func createArchive(shortName string, fullPath string, zipPath string) (err error
 	if err != nil {
 		return fmt.Errorf("error creating archive file: %w", err)
 	}
-	defer (func() {
-		err = zf.Close()
-	})()
+	defer func() {
+		if closeErr := zf.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 
 	format := archives.CompressedArchive{
 		Compression: archives.Gz{
@@ -147,33 +145,56 @@ func createArchive(shortName string, fullPath string, zipPath string) (err error
 
 	fmt.Printf("Archiving %s to %s\n", fullPath, zipPath)
 
-	err = format.Archive(ctx, zf, archiveFiles)
+	w := &errorWriter{Writer: zf}
+	err = format.Archive(ctx, w, archiveFiles)
 	if err != nil {
 		return fmt.Errorf("error archiving files: %w", err)
+	}
+	if w.err != nil {
+		return fmt.Errorf("error writing archive: %w", w.err)
 	}
 
 	return nil
 }
 
-func store(files map[string]storeDetails, set, descr string) {
+// errorWriter catches write errors that archive writers can ignore while closing.
+type errorWriter struct {
+	io.Writer
+	err error
+}
+
+func (w *errorWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
+}
+
+func store(files map[string]storeDetails, set, descr string) bool {
 	now := time.Now()
+	success := true
+	var originals []string
 
 	for _, f := range files {
 		ffp, fp, err := getMvPath(now, f.modPath, set)
 		if err != nil {
 			log.Printf("path generation error: %s", err)
+			success = false
 			continue
 		}
 
 		err = os.MkdirAll(fp, 0755)
 		if err != nil {
 			log.Printf("error making storage path: %s", err)
+			success = false
 			continue
 		}
 
 		err = os.Rename(f.modPath, ffp)
 		if err != nil {
 			log.Printf("error moving file: %s", err)
+			success = false
 			continue
 		}
 
@@ -195,9 +216,24 @@ func store(files map[string]storeDetails, set, descr string) {
 		})
 		if err != nil {
 			log.Printf("error writing log file: %s", err)
+			success = false
 			continue
 		}
+
+		if f.archived {
+			originals = append(originals, f.origPath)
+		}
 	}
+	if !success {
+		return false
+	}
+	for _, original := range originals {
+		if err := os.RemoveAll(original); err != nil {
+			log.Printf("error removing original: %s", err)
+			success = false
+		}
+	}
+	return success
 }
 
 func getMvPath(now time.Time, fullPath, set string) (string, string, error) {

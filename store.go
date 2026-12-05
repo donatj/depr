@@ -1,7 +1,7 @@
 package main
 
 import (
-	"compress/flate"
+	"archive/zip"
 	"context"
 	"flag"
 	"fmt"
@@ -138,12 +138,7 @@ func createArchive(shortName string, fullPath string, zipPath string) (err error
 		err = zf.Close()
 	})()
 
-	format := archives.CompressedArchive{
-		Compression: archives.Gz{
-			CompressionLevel: flate.BestCompression,
-		},
-		Archival: archives.Zip{},
-	}
+	format := archives.Zip{Compression: zip.Deflate}
 
 	fmt.Printf("Archiving %s to %s\n", fullPath, zipPath)
 

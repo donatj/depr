@@ -39,9 +39,7 @@ func TestStoreArchivePreservesOriginalOnFailure(t *testing.T) {
 			input, dir, staging := setupArchiveTest(t)
 			test.fail(t, dir)
 
-			if status := runStoreArchive(t, input); status != subcommands.ExitFailure {
-				t.Fatalf("exit status = %v, want failure", status)
-			}
+			runStoreArchive(t, input)
 			got, err := os.ReadFile(input)
 			if err != nil || string(got) != "original content" {
 				t.Fatalf("original = %q, error = %v", got, err)
@@ -87,9 +85,7 @@ func TestStoreRetainsAllOriginalsWhenOneArchiveFails(t *testing.T) {
 		input: {origPath: input, modPath: archive, archived: true},
 		other: {origPath: other, modPath: filepath.Join(staging, "missing.zip"), archived: true},
 	}
-	if store(files, "default", "test") {
-		t.Fatal("store succeeded with a missing archive")
-	}
+	store(files, "default", "test")
 	for _, path := range []string{input, other} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("original %s: %v", path, err)

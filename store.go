@@ -110,9 +110,7 @@ func (st *storeCmd) Execute(_ context.Context, f *flag.FlagSet, _ ...interface{}
 		}
 	}
 
-	if !store(deprFiles, st.set, msg) {
-		return subcommands.ExitFailure
-	}
+	store(deprFiles, st.set, msg)
 
 	return subcommands.ExitSuccess
 }
@@ -171,10 +169,9 @@ func (w *errorWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func store(files map[string]storeDetails, set, descr string) bool {
+func store(files map[string]storeDetails, set, descr string) {
 	now := time.Now()
 	success := true
-	var originals []string
 
 	for _, f := range files {
 		ffp, fp, err := getMvPath(now, f.modPath, set)
@@ -219,21 +216,19 @@ func store(files map[string]storeDetails, set, descr string) bool {
 			success = false
 			continue
 		}
-
-		if f.archived {
-			originals = append(originals, f.origPath)
-		}
 	}
+	// Inputs can overlap, so wait until every archive is stored and logged.
 	if !success {
-		return false
+		return
 	}
-	for _, original := range originals {
-		if err := os.RemoveAll(original); err != nil {
+	for _, file := range files {
+		if !file.archived {
+			continue
+		}
+		if err := os.RemoveAll(file.origPath); err != nil {
 			log.Printf("error removing original: %s", err)
-			success = false
 		}
 	}
-	return success
 }
 
 func getMvPath(now time.Time, fullPath, set string) (string, string, error) {

@@ -49,12 +49,16 @@ type deprlog struct {
 	Now time.Time
 }
 
-func (l *logfile) Append(d deprlog) error {
+func (l *logfile) Append(d deprlog) (err error) {
 	logf, err := os.OpenFile(l.filename, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	defer logf.Close()
+	defer func() {
+		if closeErr := logf.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 
 	rel, err := filepath.Rel(l.deprDir, d.New)
 	if err == nil {
